@@ -1348,33 +1348,42 @@ def display_entity_analysis(df, title):
         st.warning(f"No entities data found in {title}")
         return
     
-    # Process entities
+    # Process entities in batches to avoid memory issues
+    batch_size = 1000  # Process 1000 records at a time
     all_entities = []
     entity_types = {}
     
-    for entities_list in entities_data:
-        if isinstance(entities_list, list) and entities_list:
-            for entity_item in entities_list:
-                if isinstance(entity_item, list):
-                    # Handle nested lists
-                    for entity in entity_item:
-                        if isinstance(entity, str) and entity.strip():
-                            if ':' in entity:
-                                name, etype = entity.split(':', 1)
-                                all_entities.append(name.strip())
-                                entity_types[name.strip()] = etype.strip()
-                            else:
-                                all_entities.append(entity.strip())
-                                entity_types[entity.strip()] = 'UNKNOWN'
-                elif isinstance(entity_item, str) and entity_item.strip():
-                    # Handle flat strings
-                    if ':' in entity_item:
-                        name, etype = entity_item.split(':', 1)
-                        all_entities.append(name.strip())
-                        entity_types[name.strip()] = etype.strip()
-                    else:
-                        all_entities.append(entity_item.strip())
-                        entity_types[entity_item.strip()] = 'UNKNOWN'
+    for i in range(0, len(entities_data), batch_size):
+        batch = entities_data[i:i + batch_size]
+        for entities_list in batch:
+            if isinstance(entities_list, list) and entities_list:
+                for entity_item in entities_list:
+                    if isinstance(entity_item, list):
+                        # Handle nested lists
+                        for entity in entity_item:
+                            if isinstance(entity, str) and entity.strip():
+                                if ':' in entity:
+                                    name, etype = entity.split(':', 1)
+                                    name = name.strip()
+                                    if len(name) <= 100:  # Skip extremely long entity names
+                                        all_entities.append(name)
+                                        entity_types[name] = etype.strip()
+                                else:
+                                    if len(entity) <= 100:  # Skip extremely long entity names
+                                        all_entities.append(entity.strip())
+                                        entity_types[entity.strip()] = 'UNKNOWN'
+                    elif isinstance(entity_item, str) and entity_item.strip():
+                        # Handle flat strings
+                        if ':' in entity_item:
+                            name, etype = entity_item.split(':', 1)
+                            name = name.strip()
+                            if len(name) <= 100:  # Skip extremely long entity names
+                                all_entities.append(name)
+                                entity_types[name] = etype.strip()
+                        else:
+                            if len(entity_item) <= 100:  # Skip extremely long entity names
+                                all_entities.append(entity_item.strip())
+                                entity_types[entity_item.strip()] = 'UNKNOWN'
     
     if not all_entities:
         st.warning("No valid entities found to display")
@@ -1385,60 +1394,76 @@ def display_entity_analysis(df, title):
     
     st.subheader("📊 Most Frequent Entities")
     
-    # Count frequencies
-    entity_counts = pd.Series(all_entities).value_counts().head(20)
+    # Count frequencies more efficiently
+    from collections import Counter
+    entity_counter = Counter(all_entities)
+    top_entities = entity_counter.most_common(20)
     
-    if len(entity_counts) > 0:
-        # Bar chart
-        fig = px.bar(
-            x=entity_counts.values,
-            y=entity_counts.index,
-            orientation='h',
-            title=f"{title} - Top 20 Entities",
-            labels={'x': 'Frequency', 'y': 'Entity'},
-            color=entity_counts.values,
-            color_continuous_scale='viridis'
-        )
-        fig.update_layout(height=600)
-        st.plotly_chart(fig, use_container_width=True)
-        
-        # Statistics
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.metric("Total Mentions", len(all_entities))
-        with col2:
-            st.metric("Unique Entities", len(set(all_entities)))
-        with col3:
-            st.metric("Most Frequent", entity_counts.index[0])
-        
-        # Word cloud
-        if all_entities:
-            st.subheader("🌟 Entity Word Cloud")
-            try:
-                # Clean entity names for word cloud
-                cleaned_entities = []
-                for entity in all_entities:
-                    if isinstance(entity, str) and entity.strip():
-                        # Remove any remaining colons and clean the entity name
-                        clean_entity = entity.split(':')[0].strip()
-                        if clean_entity:
-                            cleaned_entities.append(clean_entity)
-                
-                if cleaned_entities:
-                    st.write(f"Generating word cloud from {len(cleaned_entities)} entity mentions...")
-                    wordcloud_fig = create_wordcloud(cleaned_entities, f"{title} - Entities")
-                    if wordcloud_fig:
-                        st.pyplot(wordcloud_fig)
-                    else:
-                        st.warning("Could not generate word cloud")
+    # Create DataFrame for visualization
+    plot_df = pd.DataFrame(top_entities, columns=['Entity', 'Frequency'])
+    
+    # Bar chart
+    fig = px.bar(
+        plot_df,
+        x='Frequency',
+        y='Entity',
+        orientation='h',
+        title=f"{title} - Top 20 Entities",
+        labels={'x': 'Frequency', 'y': 'Entity'},
+        color='Frequency',
+        color_continuous_scale='viridis'
+    )
+    fig.update_layout(height=600)
+    st.plotly_chart(fig, use_container_width=True)
+    
+    # Statistics
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.metric("Total Mentions", len(all_entities))
+    with col2:
+        st.metric("Unique Entities", len(set(all_entities)))
+    with col3:
+        st.metric("Most Frequent", top_entities[0][0] if top_entities else "N/A")
+    
+    # Word cloud
+    if all_entities:
+        st.subheader("🌟 Entity Word Cloud")
+        try:
+            # Clean entity names for word cloud
+            cleaned_entities = []
+            for entity in all_entities[:1000]:  # Limit to first 1000 entities for word cloud
+                if isinstance(entity, str) and entity.strip():
+                    # Remove any remaining colons and clean the entity name
+                    clean_entity = entity.split(':')[0].strip()
+                    if clean_entity:
+                        cleaned_entities.append(clean_entity)
+            
+            if cleaned_entities:
+                st.write(f"Generating word cloud from {len(cleaned_entities)} entity mentions...")
+                wordcloud_fig = create_wordcloud(cleaned_entities, f"{title} - Entities")
+                if wordcloud_fig:
+                    st.pyplot(wordcloud_fig)
                 else:
-                    st.warning("No valid entities found for word cloud")
-            except Exception as e:
-                st.error(f"Error generating word cloud: {str(e)}")
-                # Show some sample entities for debugging
-                st.write("Sample entities:", all_entities[:10])
-    else:
-        st.info("No entities to display")
+                    st.warning("Could not generate word cloud")
+            else:
+                st.warning("No valid entities found for word cloud")
+        except Exception as e:
+            st.error(f"Error generating word cloud: {str(e)}")
+            
+    # Entity types analysis
+    if entity_types:
+        st.subheader("🏷️ Entity Types Distribution")
+        type_counter = Counter(entity_types.values())
+        type_df = pd.DataFrame(type_counter.most_common(), columns=['Type', 'Count'])
+        
+        fig = px.pie(
+            type_df,
+            values='Count',
+            names='Type',
+            title=f"{title} - Entity Types Distribution",
+            color_discrete_sequence=px.colors.qualitative.Set3
+        )
+        st.plotly_chart(fig, use_container_width=True)
 
 def display_ngram_analysis(df, title):
     """Display n-gram analysis results"""
@@ -1446,8 +1471,11 @@ def display_ngram_analysis(df, title):
     # Check for new separate columns first, fall back to old column
     all_bigrams = []
     all_trigrams = []
+    ngrams_data = []  # Initialize ngrams_data
     
+    # Check for separate bigram and trigram columns
     if 'top_bigrams' in df.columns:
+        st.info(f"Found 'top_bigrams' column in {title}")
         bigrams_data = parse_json_column(df, 'top_bigrams')
         for bigrams_list in bigrams_data:
             if isinstance(bigrams_list, list):
@@ -1456,6 +1484,7 @@ def display_ngram_analysis(df, title):
                 all_bigrams.append(bigrams_list)
     
     if 'top_trigrams' in df.columns:
+        st.info(f"Found 'top_trigrams' column in {title}")
         trigrams_data = parse_json_column(df, 'top_trigrams')
         for trigrams_list in trigrams_data:
             if isinstance(trigrams_list, list):
@@ -1465,86 +1494,176 @@ def display_ngram_analysis(df, title):
     
     # Fall back to old combined column if new columns don't exist
     if not all_bigrams and not all_trigrams and 'top_ngrams' in df.columns:
+        st.info(f"Using 'top_ngrams' column in {title}")
         ngrams_data = parse_json_column(df, 'top_ngrams')
-    for ngrams_list in ngrams_data:
-        if isinstance(ngrams_list, list):
-            for ngram in ngrams_list:
-                if isinstance(ngram, str):
-                    word_count = len(ngram.split())
-                    if word_count == 2:
-                        all_bigrams.append(ngram)
-                    elif word_count == 3:
-                        all_trigrams.append(ngram)
+        for ngrams_list in ngrams_data:
+            if isinstance(ngrams_list, list):
+                for ngram in ngrams_list:
+                    if isinstance(ngram, str):
+                        word_count = len(ngram.split())
+                        if word_count == 2:
+                            all_bigrams.append(ngram)
+                        elif word_count == 3:
+                            all_trigrams.append(ngram)
+    
+    # If still no data, try to generate n-grams from text content
+    if not all_bigrams and not all_trigrams:
+        st.warning(f"No n-grams data found in {title}. Attempting to generate from text content...")
+        
+        # Try to find text columns
+        text_columns = ['content', 'verdict', 'title']
+        text_col = None
+        for col in text_columns:
+            if col in df.columns:
+                text_col = col
+                break
+        
+        if text_col and not df[text_col].isna().all():
+            st.info(f"Generating n-grams from '{text_col}' column...")
+            
+            # Simple n-gram generation
+            from nltk.tokenize import word_tokenize
+            from nltk.util import ngrams
+            from collections import Counter
+            import re
+            
+            try:
+                # Clean and tokenize text
+                all_text = ' '.join(df[text_col].dropna().astype(str))
+                # Remove special characters and convert to lowercase
+                clean_text = re.sub(r'[^\w\s]', ' ', all_text.lower())
+                tokens = word_tokenize(clean_text)
+                
+                # Generate bigrams
+                bigram_list = list(ngrams(tokens, 2))
+                bigram_freq = Counter(bigram_list)
+                all_bigrams = [' '.join(bigram) for bigram, freq in bigram_freq.most_common(15)]
+                
+                # Generate trigrams
+                trigram_list = list(ngrams(tokens, 3))
+                trigram_freq = Counter(trigram_list)
+                all_trigrams = [' '.join(trigram) for trigram, freq in trigram_freq.most_common(15)]
+                
+                st.success(f"Generated {len(all_bigrams)} bigrams and {len(all_trigrams)} trigrams from text content")
+                
+            except Exception as e:
+                st.error(f"Error generating n-grams: {e}")
+                st.info("Please ensure NLTK is installed: pip install nltk")
     
     if not all_bigrams and not all_trigrams:
         st.warning(f"No n-grams data found in {title}")
+        st.info("Available columns: " + ", ".join(df.columns.tolist()))
         return
     
     # Display statistics
     st.info(f"Found {len(all_bigrams)} bigrams and {len(all_trigrams)} trigrams")
     
-    # Display Bigrams
-    if all_bigrams:
-        st.subheader(f"{title} - Top Bigrams")
-        bigram_counts = pd.Series(all_bigrams).value_counts().head(15)
-        
-        plot_df = pd.DataFrame({
-            'Bigram': bigram_counts.index,
-            'Frequency': bigram_counts.values
-        })
-        
-        fig = px.bar(
-            plot_df,
-            x='Frequency',
-            y='Bigram',
-            orientation='h',
-            title=f"{title} - Top Bigrams",
-            labels={'x': 'Frequency', 'y': 'Bigrams'},
-            color='Frequency',
-            color_continuous_scale='viridis'
-        )
-        
-        st.plotly_chart(fig, use_container_width=True)
-    else:
-        st.warning("No bigrams found")
+    # Create tabs for better organization
+    tab1, tab2, tab3 = st.tabs(["📊 Bigrams", "📊 Trigrams", "📝 Sample Data"])
     
-    # Display Trigrams
-    if all_trigrams:
-        st.subheader(f"{title} - Top Trigrams")
-        trigram_counts = pd.Series(all_trigrams).value_counts().head(15)
-        
-        plot_df = pd.DataFrame({
-            'Trigram': trigram_counts.index,
-            'Frequency': trigram_counts.values
-        })
-        
-        fig = px.bar(
-            plot_df,
-            x='Frequency',
-            y='Trigram',
-            orientation='h',
-            title=f"{title} - Top Trigrams",
-            labels={'x': 'Frequency', 'y': 'Trigrams'},
-            color='Frequency',
-            color_continuous_scale='plasma'
-        )
-        
-        st.plotly_chart(fig, use_container_width=True)
-    else:
-        st.warning("No trigrams found")
+    with tab1:
+        # Display Bigrams
+        if all_bigrams:
+            st.subheader(f"{title} - Top Bigrams")
+            bigram_counts = pd.Series(all_bigrams).value_counts().head(15)
+            
+            plot_df = pd.DataFrame({
+                'Bigram': bigram_counts.index,
+                'Frequency': bigram_counts.values
+            })
+            
+            fig = px.bar(
+                plot_df,
+                x='Frequency',
+                y='Bigram',
+                orientation='h',
+                title=f"{title} - Top Bigrams",
+                labels={'x': 'Frequency', 'y': 'Bigrams'},
+                color='Frequency',
+                color_continuous_scale='viridis'
+            )
+            
+            st.plotly_chart(fig, use_container_width=True)
+            
+            # Show bigram statistics
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.metric("Total Bigrams", len(all_bigrams))
+            with col2:
+                st.metric("Unique Bigrams", len(set(all_bigrams)))
+            with col3:
+                st.metric("Most Common", bigram_counts.index[0] if len(bigram_counts) > 0 else "N/A")
+        else:
+            st.warning("No bigrams found")
     
-    # Show sample n-grams
-    st.subheader(f"{title} - Sample N-grams")
-    sample_ngrams = []
-    for i, ngrams_list in enumerate(ngrams_data[:5]):  # Show first 5
-        if isinstance(ngrams_list, list) and ngrams_list:
-            sample_ngrams.append(f"**Record {i+1}:** {', '.join(ngrams_list[:5])}")
+    with tab2:
+        # Display Trigrams
+        if all_trigrams:
+            st.subheader(f"{title} - Top Trigrams")
+            trigram_counts = pd.Series(all_trigrams).value_counts().head(15)
+            
+            plot_df = pd.DataFrame({
+                'Trigram': trigram_counts.index,
+                'Frequency': trigram_counts.values
+            })
+            
+            fig = px.bar(
+                plot_df,
+                x='Frequency',
+                y='Trigram',
+                orientation='h',
+                title=f"{title} - Top Trigrams",
+                labels={'x': 'Frequency', 'y': 'Trigrams'},
+                color='Frequency',
+                color_continuous_scale='plasma'
+            )
+            
+            st.plotly_chart(fig, use_container_width=True)
+            
+            # Show trigram statistics
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.metric("Total Trigrams", len(all_trigrams))
+            with col2:
+                st.metric("Unique Trigrams", len(set(all_trigrams)))
+            with col3:
+                st.metric("Most Common", trigram_counts.index[0] if len(trigram_counts) > 0 else "N/A")
+        else:
+            st.warning("No trigrams found")
     
-    if sample_ngrams:
-        for ngram_sample in sample_ngrams:
-            st.write(ngram_sample)
-    else:
-        st.write("No sample n-grams to display")
+    with tab3:
+        # Show sample n-grams
+        st.subheader(f"{title} - Sample N-grams")
+        
+        # Show sample bigrams
+        if all_bigrams:
+            st.write("**Sample Bigrams:**")
+            sample_bigrams = all_bigrams[:10]
+            for i, bigram in enumerate(sample_bigrams, 1):
+                st.write(f"{i}. {bigram}")
+        
+        # Show sample trigrams
+        if all_trigrams:
+            st.write("**Sample Trigrams:**")
+            sample_trigrams = all_trigrams[:10]
+            for i, trigram in enumerate(sample_trigrams, 1):
+                st.write(f"{i}. {trigram}")
+        
+        # Show original data samples if available
+        if ngrams_data:
+            st.write("**Original Data Samples:**")
+            sample_ngrams = []
+            for i, ngrams_list in enumerate(ngrams_data[:5]):  # Show first 5
+                if isinstance(ngrams_list, list) and ngrams_list:
+                    sample_ngrams.append(f"**Record {i+1}:** {', '.join(ngrams_list[:5])}")
+            
+            if sample_ngrams:
+                for ngram_sample in sample_ngrams:
+                    st.write(ngram_sample)
+            else:
+                st.write("No sample n-grams to display")
+        else:
+            st.write("No original data samples available")
 
 def apply_filters(df, filters):
     """Apply filters to dataframe"""

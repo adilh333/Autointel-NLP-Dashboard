@@ -34,7 +34,9 @@ def create_tables(db_config):
             entities TEXT,
             keywords TEXT,
             analysis_timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            top_ngrams TEXT
+            top_ngrams TEXT,
+            top_bigrams TEXT,
+            top_trigrams TEXT
         );
         """
         
@@ -58,7 +60,9 @@ def create_tables(db_config):
             correlation_score FLOAT,
             review_length INTEGER,
             analysis_timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            top_ngrams TEXT
+            top_ngrams TEXT,
+            top_bigrams TEXT,
+            top_trigrams TEXT
         );
         """
         
@@ -124,6 +128,8 @@ def transform_news_data(df):
     transformed_df['entities'] = None
     transformed_df['keywords'] = None
     transformed_df['top_ngrams'] = None
+    transformed_df['top_bigrams'] = None
+    transformed_df['top_trigrams'] = None
     
     return transformed_df
 
@@ -151,6 +157,8 @@ def transform_reviews_data(df):
     transformed_df['correlation_score'] = None
     transformed_df['review_length'] = transformed_df['verdict'].str.len()
     transformed_df['top_ngrams'] = None
+    transformed_df['top_bigrams'] = None
+    transformed_df['top_trigrams'] = None
     
     return transformed_df
 
